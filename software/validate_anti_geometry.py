@@ -321,6 +321,45 @@ check("the no-anti pitch gradient is in the same order as Gillespie's worked "
       f"{p_no['pitch_grad']:.3f} deg/g -- lower than a road car, as a GT3's "
       f"much stiffer springs should give")
 
+# ---- the pitch STATION: where along the wheelbase nothing moves vertically.
+# Deliberately NOT the pitch centre: that is where the two side-view force
+# lines cross, and it runs through infinity at about +3 % anti-dive on this
+# car, which is inside the range anybody would design in. This station is a
+# ratio of two deflections, so it stays finite and means something.
+check("the station is a fraction of the wheelbase behind the FRONT axle",
+      0.0 < p_no["station"] < 1.0, f"{p_no['station']:.4f}")
+check("with no anti the station is the RIDE-RATE ratio alone, exactly",
+      abs(p_no["station"] - p_no["rr_r"] / (p_no["rr_f"] + p_no["rr_r"])) < 1e-12,
+      f"{p_no['station']:.6f} == rr_r/(rr_f+rr_r) -- the springs decide where "
+      f"the car rotates, anti only shifts it")
+check("the station does not depend on how hard you brake",
+      abs(ag.pitch(CAR, 20.0, 10.0, 0.3)["station"]
+          - ag.pitch(CAR, 20.0, 10.0, 1.5)["station"]) < 1e-12,
+      "it is a ratio of two deflections, both linear in the transfer")
+_sym = dict(CAR)
+_sym["kw_r"] = CAR["kw_f"]
+check("equal ride rates and no anti put it at the midpoint",
+      abs(ag.pitch(_sym, 0.0, 0.0, 1.2)["station"] - 0.5) < 1e-12)
+check("adding FRONT anti moves the station forward, toward the front axle",
+      ag.pitch(CAR, 40.0, 0.0, 1.2)["station"] < p_no["station"],
+      f"{p_no['station']:.4f} -> {ag.pitch(CAR, 40.0, 0.0, 1.2)['station']:.4f} "
+      f"-- less front dive, so the no-motion point moves to meet it")
+check("adding REAR anti moves it the other way",
+      ag.pitch(CAR, 0.0, 40.0, 1.2)["station"] > p_no["station"],
+      f"{p_no['station']:.4f} -> {ag.pitch(CAR, 0.0, 40.0, 1.2)['station']:.4f}")
+check("pro-dive on the front pushes the station toward the rear axle",
+      p_pro["station"] > p_no["station"],
+      f"{p_no['station']:.4f} -> {p_pro['station']:.4f} at -100 % anti-dive")
+check("100 % anti at both ends leaves no rotation, so no station",
+      np.isnan(p_full["station"]),
+      "nothing moves, so there is nothing for the body to rotate about")
+check("station_mm is the fraction times the wheelbase",
+      abs(p_no["station_mm"] - p_no["station"] * CAR["wheelbase_mm"]) < 1e-9,
+      f"{p_no['station_mm']:.1f} mm behind the front axle")
+check("pitch_station() agrees with a hand-worked pair",
+      abs(ag.pitch_station(30.0, 10.0) - 0.75) < 1e-15,
+      "30 mm of dive against 10 mm of lift puts it three quarters back")
+
 # ------------------------------------------------------------- 8. solvers
 print("\n8. THE DESIGN SOLVERS")
 for kind, tgt, pts, cam in (("dive", 30.0, PF, cfg.STATIC_CAMBER),

@@ -2795,7 +2795,7 @@ class AntiGeometryPanel(ttk.Frame):
         self.nb.add(dive, text="  Dive  (braking)  ")
         self.nb.add(squat, text="  Squat  (traction)  ")
 
-        self.dtab = self._make_table(dive, "BRAKING")
+        self.dtab = self._make_table(dive, "BRAKING", rows=5)
         self.dfig = Figure(figsize=(11.5, 5.6), dpi=100)
         gsd = self.dfig.add_gridspec(2, 2, hspace=0.48, wspace=0.28)
         self.dax = [self.dfig.add_subplot(gsd[i, j])
@@ -3269,6 +3269,19 @@ class AntiGeometryPanel(ttk.Frame):
                                  f"mm at the front; rear {pno['rear_mm']:.2f} "
                                  f"-> {pnow['rear_mm']:.2f} mm")):
             self.dtab[3][j].config(text=txt)
+        # WHERE the car rotates, not just how much. Deliberately the no-motion
+        # station and not the pitch centre: the force lines cross at infinity
+        # near +3 % anti-dive on this car, so that point is undesignable.
+        _st, _st0 = pnow["station"], pno["station"]
+        _txt = ("-- no rotation to locate" if not np.isfinite(_st) else
+                f"% of wheelbase behind the front axle "
+                f"({pnow['station_mm']:.0f} mm). Springs alone put it at "
+                f"{_st0 * 100:.1f} %")
+        for j, txt in enumerate(("pitch station", "",
+                                 f"{_st0 * 100:.1f}",
+                                 ("--" if not np.isfinite(_st)
+                                  else f"{_st * 100:.1f}"), "", _txt)):
+            self.dtab[4][j].config(text=txt)
 
     # -------------------------------------------------------- SQUAT sub-tab
     def _draw_squat(self, pr, cr, gr, tr, car, bias, vals, B):

@@ -731,6 +731,48 @@ def ride_rate(kw, k_tyre):
     return kw * k_tyre / (kw + k_tyre)
 
 
+def pitch_station(front_mm, rear_mm):
+    """Where along the wheelbase the sprung mass does NOT move vertically.
+
+    Returned as a FRACTION OF THE WHEELBASE BEHIND THE FRONT AXLE, so it needs
+    no absolute coordinates and does not care which way the frame points.
+    0.0 is the front axle, 1.0 the rear axle, 0.5 the midpoint.
+
+    Under braking the front drops by `front_mm` and the rear rises by
+    `rear_mm`. Vertical displacement varies linearly along the wheelbase
+    between those two, so it crosses zero at
+
+        station = front_mm / (front_mm + rear_mm)
+
+    THIS IS NOT THE PITCH CENTRE. The pitch centre proper is where the two
+    side-view FORCE lines cross, and that construction is the pitch analogue of
+    a swing arm: it runs to infinity when the two taus are equal, which on this
+    car happens at about +3 % anti-dive -- inside the range anybody would
+    actually design in. A number that teleports through infinity in the middle
+    of its useful range cannot be designed to, and it carries nothing that
+    tau_f and tau_r (i.e. the anti percentages) do not already carry.
+
+    What this station carries instead is WHERE the rotation sits, which the
+    pitch angle alone does not tell you. Half a degree about a point under the
+    driver and half a degree about a point near the rear axle are different
+    cars to drive.
+
+    Note what it depends on: with the anti removed it collapses to
+
+        station = rr_r / (rr_f + rr_r)
+
+    the RIDE-RATE ratio alone. The springs decide where the car rotates; anti
+    only shifts it from there. Asserted in validate_anti_geometry.
+
+    Returns nan when nothing moves (zero braking, or 100 % anti at both ends),
+    because then there is no rotation and no station to speak of.
+    """
+    total = float(front_mm) + float(rear_mm)
+    if abs(total) < 1e-12:
+        return float("nan")
+    return float(front_mm) / total
+
+
 def pitch(car, anti_f_pct, anti_r_pct, a_long_g, k_tyre=310.4, mode="brake"):
     """Body attitude under a longitudinal acceleration.
 
@@ -767,6 +809,10 @@ def pitch(car, anti_f_pct, anti_r_pct, a_long_g, k_tyre=310.4, mode="brake"):
                 front_mm_noanti=d_f0, rear_mm_noanti=d_r0,
                 pitch_deg_noanti=float(ang0),
                 pitch_grad=float(ang) / g, pitch_grad_noanti=float(ang0) / g,
+                station=pitch_station(d_f, d_r),
+                station_noanti=pitch_station(d_f0, d_r0),
+                station_mm=pitch_station(d_f, d_r) * L,
+                station_mm_noanti=pitch_station(d_f0, d_r0) * L,
                 rr_f=rr_f, rr_r=rr_r, mode=mode)
 
 
