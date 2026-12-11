@@ -152,6 +152,55 @@ was exported before it.
 It is flagged rather than quietly applied: these are CAD coordinates and they
 should be changed in CAD and re-exported, not patched in a text file.
 
+## Anti-geometry is not in the CSV yet either
+
+Neither file has any wishbone anti in it. Both of them draw every inner pickup
+of a wishbone at one height, so both side-view hinge axes are flat, and a flat
+axis makes no anti at all. Front anti-dive reads −0.33 % on the redesigned
+set and rear anti-lift −1.92 %.
+
+```bash
+python hardpoints/design_anti.py                 # rear only
+python hardpoints/design_anti.py --dive 25       # both axles
+```
+
+It turns a target in per cent into the millimetres each inboard pickup has to
+move, then says what else moved when they did. Nothing is written unless
+`--write` is passed, and `--write` refuses to overwrite a file without
+`--force`.
+
+The moves are pure `Z`. `tilt_axes` rotates each inner axis about its own
+midpoint, so a wishbone's two pickups go opposite ways by the same amount and
+`X` and `Y` never change — one number per wishbone.
+
+| target | wishbone | inner front | inner rear |
+|---|---|---:|---:|
+| rear, +25 % anti-lift with ~0 anti-squat | upper | −3.17 mm | +3.17 mm |
+| | lower | +4.36 mm | −4.36 mm |
+| front, +25 % anti-dive | upper | −7.98 mm | +7.98 mm |
+| | lower | −6.58 mm | +6.58 mm |
+
+The rear needs its two axes tilted by **different** amounts (+1.70° upper,
+−1.46° lower) and the front does not. Anti-lift is read at the contact patch
+and anti-squat at the wheel centre, and those sit one wheel radius apart on the
+same force line. Parallel side-view arms cannot tilt the line between them, so
+the two taus are equal and the two percentages lock together at
+`anti_squat = anti_lift / (1 − bias)` — 66 % of squat for 25 % of lift, which
+is not a car anybody wants. Splitting the axes is what makes them independent.
+The front has one target, so equal tilts are enough.
+
+Nothing is free. The costs, both of them in the front view:
+
+| | rear at +25 % lift | front at +25 % dive |
+|---|---|---|
+| roll centre | +38.0 → +33.7 mm | +30.8 → +17.6 mm |
+| camber gain | −0.787 → −0.760 °/25 mm | −0.694 → −0.616 °/25 mm |
+| scrub, trail, KPI, caster | frozen | frozen |
+
+That coupling is the reason anti-geometry lives next to the rest of the tool
+rather than in a corner of its own: the side-view axis and the front-view
+geometry are the same four points.
+
 ## Format
 
 ```
