@@ -323,9 +323,10 @@ check("the no-anti pitch gradient is in the same order as Gillespie's worked "
 
 # ---- the pitch STATION: where along the wheelbase nothing moves vertically.
 # Deliberately NOT the pitch centre: that is where the two side-view force
-# lines cross, and it runs through infinity at about +3 % anti-dive on this
-# car, which is inside the range anybody would design in. This station is a
-# ratio of two deflections, so it stays finite and means something.
+# lines cross, and it runs through infinity at +3.1 % front anti-dive for this
+# car's wishbone-only lines and +8.3 % for the real ones -- both inside the
+# range anybody would design in. This station is a ratio of two deflections,
+# so it stays finite and means something. The centre is checked in 7b.
 check("the station is a fraction of the wheelbase behind the FRONT axle",
       0.0 < p_no["station"] < 1.0, f"{p_no['station']:.4f}")
 check("with no anti the station is the RIDE-RATE ratio alone, exactly",
@@ -359,6 +360,151 @@ check("station_mm is the fraction times the wheelbase",
 check("pitch_station() agrees with a hand-worked pair",
       abs(ag.pitch_station(30.0, 10.0) - 0.75) < 1e-15,
       "30 mm of dive against 10 mm of lift puts it three quarters back")
+
+# ---- the PITCH CENTRE: where the two side-view force lines actually cross.
+# Shown because it is what a suspension drawing shows and what a driver feels,
+# and because the distance to its singularity is itself the measure of how much
+# the number is worth. NOT designed against -- see the station above.
+print("\n7b. THE PITCH CENTRE (the force-line construction)")
+_YF, _YR = TF["patch_y"], TR["patch_y"]
+_SPAN = _YF - _YR
+_pc = ag.pitch_centre(TF["patch"], TR["patch"], _YF, _YR)
+check("the crossing lies on BOTH force lines -- the defining property",
+      _pc["finite"]
+      and abs(_pc["z"] - TF["patch"] * (_YF - _pc["y"])) < 1e-9
+      and abs(_pc["z"] - TR["patch"] * (_YR - _pc["y"])) < 1e-9,
+      f"Y {_pc['y']:+.1f}  Z {_pc['z']:+.1f} mm")
+check("the station and Y say the same thing",
+      abs(_YF - _pc["station"] * _SPAN - _pc["y"]) < 1e-9,
+      f"{_pc['station'] * 100:.2f} % of the axle spacing behind the front axle")
+check("which end you call front cannot move the crossing",
+      abs(ag.pitch_centre(TR["patch"], TF["patch"], _YR, _YF)["y"]
+          - _pc["y"]) < 1e-9,
+      "two lines cross where they cross")
+# the exact identity. 100 % anti at BOTH ends puts both force lines through one
+# point, and that point's station is the FRONT BRAKE BIAS -- exactly, for every
+# bias, with no dependence on CG height or mass.
+for _b in (0.50, 0.58, 0.62, 0.70, 0.80):
+    _tf = ag.tau_for_anti(100.0, CAR, "dive", _b)
+    _tr = ag.tau_for_anti(100.0, CAR, "lift", _b)
+    _p = ag.pitch_centre(_tf, _tr, _YF, _YR)
+    check(f"100 % anti both ends puts the station on the brake bias "
+          f"({_b * 100:.0f} %) exactly",
+          abs(_p["station"] - _b) < 1e-12, f"{_p['station'] * 100:.9f} %")
+check("...and at CG height, scaled by axle spacing over the wheelbase used",
+      abs(ag.pitch_centre(ag.tau_for_anti(100.0, CAR, "dive", BIAS),
+                          ag.tau_for_anti(100.0, CAR, "lift", BIAS),
+                          _YF, _YR)["z"]
+          - CAR["h_cg_mm"] * _SPAN / CAR["wheelbase_mm"]) < 1e-9,
+      "100 % anti means the links carry all of it, so both lines reach the CG")
+# the two degenerate states, which are different things and must not be conflated
+check("equal non-zero taus report PARALLEL, not a number",
+      ag.pitch_centre(0.05, 0.05, _YF, _YR)["state"] == "parallel"
+      and not np.isfinite(ag.pitch_centre(0.05, 0.05, _YF, _YR)["y"]),
+      "equal slopes never meet -- the pitch centre is at infinity")
+check("both taus zero report COINCIDENT, which is worse than parallel",
+      ag.pitch_centre(0.0, 0.0, _YF, _YR)["state"] == "coincident",
+      "both lines lie along the ground, so every ground point qualifies -- "
+      "this is the car as the CAD draws it")
+# The tolerance has to catch the case that actually bites in the GUI: with no
+# side-view tilt dialled in, the solver returns tau_wishbone = -4.7e-5 rather
+# than 0 at BOTH ends -- and that tau is the denominator here, so noise over
+# noise comes back as a confident-looking station.
+_n_f, _n_r = -4.7e-5, 2.0e-5
+_noise = ag.pitch_centre(_n_f, _n_r, _YF, _YR)
+_raw = (_YF - (_n_r * _YR - _n_f * _YF) / (_n_r - _n_f)) / _SPAN
+check("two near-zero taus are refused, not divided by each other",
+      _noise["state"] == "coincident" and not np.isfinite(_noise["station"]),
+      f"tau {_n_f:+.1e} / {_n_r:+.1e} would otherwise report a station of "
+      f"{_raw * 100:.0f} % of the wheelbase, out of pure solver noise")
+check("the tolerance is in tau, so it is worth about 0.4 % of anti, no more",
+      abs(ag.anti_dive_pct(1e-3, CAR, BIAS)) < 0.5,
+      f"tau = 1e-3 is {ag.anti_dive_pct(1e-3, CAR, BIAS):.3f} % anti-dive and "
+      f"{np.degrees(np.arctan(1e-3)):.3f} deg of line angle -- below that "
+      f"there is no construction to read")
+check("a real, dialled-in tilt passes straight through the tolerance",
+      ag.pitch_centre(ag.tau_for_anti(25.0, CAR, "dive", BIAS),
+                      ag.tau_for_anti(25.0, CAR, "lift", BIAS),
+                      _YF, _YR)["state"] == "ok",
+      "25 % anti at both ends is a construction worth reading")
+# ONE flat line and one tilted one is NOT the ill-conditioned case, and the
+# exact answer says why: a force line along the ground contributes nothing but
+# ground level, so the crossing lands on the other axle's contact patch.
+_flat = ag.pitch_centre(0.0, TR["patch"], _YF, _YR)
+check("a flat FRONT line crosses a tilted rear one exactly at the REAR patch",
+      _flat["state"] == "ok" and abs(_flat["y"] - _YR) < 1e-9
+      and abs(_flat["z"]) < 1e-12 and abs(_flat["station"] - 1.0) < 1e-12,
+      "zero front tau means the front force line IS the ground, so it can "
+      "only meet the rear line where the rear line reaches the ground")
+check("and that stays put when the flat line is noisy instead of exactly flat",
+      abs(ag.pitch_centre(_n_f, TR["patch"], _YF, _YR)["station"] - 1.0) < 0.02,
+      "4.7e-5 of front tau moves it under 2 % of the wheelbase, so this case "
+      "is well conditioned and is reported, not refused")
+# the singularity, and that it depends ONLY on the brake bias
+_ar = ag.anti_lift_pct(TR["patch"], CAR, BIAS)
+_sing = ag.singular_anti_dive_pct(_ar, BIAS)
+check("singular_anti_dive_pct really is where the lines go parallel",
+      ag.pitch_centre(ag.tau_for_anti(_sing, CAR, "dive", BIAS), TR["patch"],
+                      _YF, _YR)["state"] == "parallel",
+      f"rear anti-lift {_ar:+.2f} % -> singular at {_sing:+.3f} % front "
+      f"anti-dive")
+# and the percentage at which it is singular is a property of the BIAS alone.
+# Take a completely different car -- road-car CG height, a 3.1 m wheelbase --
+# and the taus for the same two percentages are different numbers, but they are
+# still equal to each other, so the same anti pair is still singular.
+_car2 = dict(CAR)
+_car2["h_cg_mm"], _car2["wheelbase_mm"] = 275.0, 3100.0
+_t2f = ag.tau_for_anti(_sing, _car2, "dive", BIAS)
+_t2r = ag.tau_for_anti(_ar, _car2, "lift", BIAS)
+check("the singular anti-dive is free of CG height, wheelbase and mass",
+      abs(_t2f - _t2r) < 1e-15
+      and ag.pitch_centre(_t2f, _t2r, _YF, _YR)["state"] == "parallel"
+      and abs(_t2f - TR["patch"]) > 1e-4,
+      f"a 275 mm / 3100 mm car needs tau {_t2f:+.5f} where this one needs "
+      f"{TR['patch']:+.5f}, and both are singular at {_sing:+.3f} %")
+check("the closed form is -bias/(1-bias) times the rear anti-lift",
+      abs(ag.singular_anti_dive_pct(-4.0, 0.62) - 0.62 / 0.38 * 4.0) < 1e-12,
+      "the h and L in the two percentage definitions cancel out entirely")
+# and the reason it is not designed against: it changes SIGN across that line
+_lo = ag.pitch_centre(ag.tau_for_anti(_sing - 0.25, CAR, "dive", BIAS),
+                      TR["patch"], _YF, _YR)["station"]
+_hi = ag.pitch_centre(ag.tau_for_anti(_sing + 0.25, CAR, "dive", BIAS),
+                      TR["patch"], _YF, _YR)["station"]
+check("half a point of anti-dive either side of singular flips it end to end",
+      _lo > 5.0 and _hi < -4.0,
+      f"{_lo * 100:+.0f} % to {_hi * 100:+.0f} % of the wheelbase across "
+      f"0.5 points of anti -- which is why the station, not this, is the "
+      f"design target")
+check("the station stays bounded over the SAME sweep that breaks the centre",
+      all(0.0 < ag.pitch(CAR, _a, _ar, 1.2)["station"] < 1.0
+          for _a in np.linspace(_sing - 20.0, _sing + 20.0, 81)),
+      "40 points of anti-dive across the singularity, and it never leaves "
+      "the wheelbase")
+# the car as it stands: finite, and a long way from trouble
+check("this car's real force lines cross at a finite, sane point",
+      _pc["state"] == "ok" and -1.0 < _pc["station"] < 2.0,
+      f"{_pc['station'] * 100:.1f} % of the spacing behind the front axle, "
+      f"{_pc['z']:+.0f} mm height")
+_af = ag.anti_dive_pct(TF["patch"], CAR, BIAS)
+check("...because it sits a long way from its own singularity",
+      abs(_af - _sing) > 50.0,
+      f"front anti-dive {_af:+.1f} % against singular {_sing:+.1f} % -- "
+      f"{abs(_af - _sing):.0f} points of margin")
+# and the wishbone-only construction says something quite different about the
+# same car, because the CAD gives the front no side-view tilt at all
+_pcw = ag.pitch_centre(TF["patch_wishbone"], TR["patch_wishbone"], _YF, _YR)
+check("the WISHBONES alone put the crossing on the rear axle, not at 7 %",
+      _pcw["state"] == "ok" and _pcw["station"] > 0.95
+      and abs(_pcw["z"]) < 25.0,
+      f"{_pcw['station'] * 100:.1f} % of the spacing, {_pcw['z']:+.1f} mm "
+      f"high -- the front wishbones are flat in side view "
+      f"(tau {TF['patch_wishbone']:+.6f}), so the front force line is the "
+      f"ground and the crossing sits where the rear line meets it")
+check("so the 7 % figure is entirely the front BUMP STEER, not the wishbones",
+      abs(_pc["station"] - _pcw["station"]) > 0.8,
+      f"wishbones {_pcw['station'] * 100:.0f} % -> real "
+      f"{_pc['station'] * 100:.0f} %, and the only difference between the two "
+      f"is the tie-rod twist")
 
 # ------------------------------------------------------------- 8. solvers
 print("\n8. THE DESIGN SOLVERS")

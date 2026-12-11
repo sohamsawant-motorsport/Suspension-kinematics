@@ -2795,7 +2795,7 @@ class AntiGeometryPanel(ttk.Frame):
         self.nb.add(dive, text="  Dive  (braking)  ")
         self.nb.add(squat, text="  Squat  (traction)  ")
 
-        self.dtab = self._make_table(dive, "BRAKING", rows=5)
+        self.dtab = self._make_table(dive, "BRAKING", rows=7)
         self.dfig = Figure(figsize=(11.5, 5.6), dpi=100)
         gsd = self.dfig.add_gridspec(2, 2, hspace=0.48, wspace=0.28)
         self.dax = [self.dfig.add_subplot(gsd[i, j])
@@ -2903,7 +2903,7 @@ class AntiGeometryPanel(ttk.Frame):
                  fg="#333").grid(row=0, column=0, columnspan=6, sticky="w")
         cols = [("", 26), ("tau\n[mm/mm]", 11), ("wishbone\n[%]", 11),
                 ("with bump\nsteer [%]", 12), ("benchmark\n[%]", 11),
-                ("verdict", 42)]
+                ("verdict", 62)]
         for j, (h, w) in enumerate(cols):
             tk.Label(host, text=h, font=("Segoe UI", 7, "bold"), width=w,
                      relief="groove", bg="#dcdcdc").grid(row=1, column=j,
@@ -3149,6 +3149,40 @@ class AntiGeometryPanel(ttk.Frame):
         else:
             a.set_xlim(max(yf, yr) + 0.14 * L, min(yf, yr) - 0.14 * L)
             a.set_ylim(-90, max(full_f, full_r) * 1.30)
+        # The two solid lines cross somewhere, and that crossing IS the
+        # geometric pitch centre -- no extra construction needed, just read the
+        # picture. Built from the same wishbone-only taus the lines are drawn
+        # with, so the marker cannot disagree with what is on screen.
+        pcw = ag.pitch_centre(tf["patch_wishbone"], tr["patch_wishbone"],
+                              yf, yr)
+        _x0, _x1 = sorted(a.get_xlim())
+        _z0, _z1 = a.get_ylim()
+        if pcw["state"] != "ok":
+            _msg = ("both force lines lie along the ground - no side-view "
+                    "tilt dialled in, so there is no crossing to find"
+                    if pcw["state"] == "coincident" else
+                    "the force lines are PARALLEL - the crossing is at "
+                    "infinity")
+        elif not (_x0 <= pcw["y"] <= _x1 and _z0 <= pcw["z"] <= _z1):
+            _msg = (f"the crossing is off this picture, at "
+                    f"{pcw['station'] * 100:.0f} % of the axle spacing")
+        else:
+            _msg = None
+            a.plot([pcw["y"]], [pcw["z"]], "X", ms=11, mfc="#7a5195", mec="k",
+                   mew=1.2, zorder=8)
+            # the crossing usually sits near ground level, so a label hung
+            # below it lands on the tick labels; flip it above down there
+            _low = (pcw["z"] - _z0) < 0.35 * (_z1 - _z0)
+            a.annotate(f"pitch centre\n{pcw['station'] * 100:.0f} % back, "
+                       f"{pcw['z']:+.0f} mm",
+                       (pcw["y"], pcw["z"]), textcoords="offset points",
+                       xytext=(0, 14 if _low else -30), fontsize=7,
+                       color="#7a5195", fontweight="bold", ha="center",
+                       va="bottom" if _low else "top", zorder=8)
+        if _msg is not None:
+            a.text(0.015, 0.95, "pitch centre: " + _msg, fontsize=7,
+                   color="#7a5195", fontweight="bold", va="top",
+                   transform=a.transAxes, zorder=8)
         a.set_xlabel("longitudinal  [mm]   (nose to the LEFT)", fontsize=8.5)
         a.set_ylabel("height  [mm]", fontsize=8.5)
         a.set_title("D1 - the side-view construction\nsolid = this car's force "
@@ -3274,14 +3308,44 @@ class AntiGeometryPanel(ttk.Frame):
         # near +3 % anti-dive on this car, so that point is undesignable.
         _st, _st0 = pnow["station"], pno["station"]
         _txt = ("-- no rotation to locate" if not np.isfinite(_st) else
-                f"% of wheelbase behind the front axle "
-                f"({pnow['station_mm']:.0f} mm). Springs alone put it at "
-                f"{_st0 * 100:.1f} %")
+                f"% of the wheelbase, {pnow['station_mm']:.0f} mm back; "
+                f"springs alone {_st0 * 100:.1f} %")
         for j, txt in enumerate(("pitch station", "",
                                  f"{_st0 * 100:.1f}",
                                  ("--" if not np.isfinite(_st)
                                   else f"{_st * 100:.1f}"), "", _txt)):
             self.dtab[4][j].config(text=txt)
+        # The pitch CENTRE, a different question from the station above: not
+        # where the body fails to move, but where the two force lines cross.
+        # Worth showing because it is what the drawing shows and what a driver
+        # feels -- with the row underneath saying how much it is worth here.
+        yf_, yr_ = tf["patch_y"], tr["patch_y"]
+        pcw = ag.pitch_centre(tf["patch_wishbone"], tr["patch_wishbone"],
+                              yf_, yr_)
+        pcr = ag.pitch_centre(tf["patch"], tr["patch"], yf_, yr_)
+
+        def _stn(p):
+            if p["state"] == "coincident":
+                return "coinc."
+            if p["state"] == "parallel":
+                return "inf"
+            return f"{p['station'] * 100:.1f}"
+
+        for j, txt in enumerate(("pitch centre: lines cross", "",
+                                 _stn(pcw), _stn(pcr), "",
+                                 (f"% of the axle spacing back; height "
+                                  f"{pcr['z']:+.0f} mm"
+                                  if pcr["state"] == "ok" else
+                                  "no crossing - see the note on D1"))):
+            self.dtab[5][j].config(text=txt)
+        _sw = ag.singular_anti_dive_pct(vals["lift_w"], bias)
+        _sr = ag.singular_anti_dive_pct(vals["lift"], bias)
+        for j, txt in enumerate(("-- runs to infinity at", "",
+                                 f"{_sw:+.2f}", f"{_sr:+.2f}", "",
+                                 f"% front anti-dive; with bump steer "
+                                 f"{vals['dive']:+.1f} %, "
+                                 f"{abs(vals['dive'] - _sr):.0f} pts clear")):
+            self.dtab[6][j].config(text=txt)
 
     # -------------------------------------------------------- SQUAT sub-tab
     def _draw_squat(self, pr, cr, gr, tr, car, bias, vals, B):

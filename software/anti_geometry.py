@@ -731,6 +731,112 @@ def ride_rate(kw, k_tyre):
     return kw * k_tyre / (kw + k_tyre)
 
 
+def pitch_centre(tau_f, tau_r, y_f, y_r, tol=1e-3):
+    """Where the two side-view FORCE LINES cross: the geometric pitch centre.
+
+    The pitch analogue of the roll centre, built exactly the same way. In side
+    view a corner's contact patch moves (tau, 1) per unit of bump, so the line
+    from the patch to the side-view instant centre -- the force line -- is
+    perpendicular to that, giving it a slope of dZ/dY = -tau. Each axle has one:
+
+        front:   Z = tau_f (y_f - Y)
+        rear:    Z = tau_r (y_r - Y)
+
+    Setting them equal puts the crossing at
+
+        Y = (tau_r y_r - tau_f y_f) / (tau_r - tau_f)
+        Z = tau_f (y_f - Y)
+
+    and the station is reported as a fraction of the AXLE SPACING behind the
+    front axle, 0 at the front axle and 1 at the rear.
+
+    This is pure geometry. No mass, no CG height, no wheelbase out of the car
+    dict -- the axle positions come from the hard points themselves. So unlike
+    the anti percentages it cannot be thrown off by modelling the Huracan's
+    hard points with the Temerario's published wheelbase.
+
+    READ `state` BEFORE THE NUMBERS.
+
+      "ok"          the lines cross; y, z and station mean something.
+      "parallel"    tau_f == tau_r, both non-zero. Equal slopes, no crossing:
+                    the pitch centre is at infinity. Not an error and not a
+                    pathology of the car -- just one point on a continuous
+                    sweep, with Y arriving from one side and leaving from the
+                    other.
+      "coincident"  both taus below `tol`. Both force lines lie ALONG THE
+                    GROUND, on top of one another, so EVERY point on the
+                    ground satisfies both and the pitch centre is not far away
+                    but indeterminate. That is the car as the CAD draws it: one
+                    height per wishbone, no side-view tilt, no wishbone anti.
+
+    `tol` is in tau, i.e. in the tangent of the force-line angle, and the
+    default 1e-3 is a line within 0.06 degrees of the ground -- about 0.4 % of
+    anti. It is not there to be tidy. The exact-zero test is not enough,
+    because the solver returns tau_wishbone = -4.7e-5 rather than 0 for a
+    geometry with no tilt in it, and (tau_r - tau_f) is the DENOMINATOR here.
+    Divide noise by noise and the function will hand back a confident-looking
+    "68 % of the axle spacing" that moves to the other end of the car if the
+    central difference step changes. Below tol there is no construction to
+    read, and saying so is the only honest answer.
+
+    THE HEALTH WARNING. Y is a ratio with (tau_r - tau_f) in the denominator,
+    so it runs to infinity and changes sign as the two taus pass each other --
+    and they pass each other within a few per cent of front anti-dive, right in
+    the middle of the useful design range. See singular_anti_dive_pct for the
+    exact crossing. pitch_station() is bounded over the same sweep and is the
+    thing to design against.
+
+    So what is this one good for? Three things, all real:
+      - the picture. It is the point where the two force lines already drawn in
+        the side-view construction meet, which is how anybody reading a
+        suspension drawing sees pitch behaviour.
+      - vehicle level. Where the body hinges is what a driver feels; "half a
+        degree of pitch" says nothing about whether the nose drops or the tail
+        comes up.
+      - reading somebody else's drawing, where this is the number quoted.
+    Just check `state`, and check the distance to singular, before quoting Y.
+
+    WHERE IT IS EXACT. With 100 % anti at both ends both force lines pass
+    through one point whose station is the FRONT BRAKE BIAS exactly, at
+    Z = h_cg * (axle spacing) / (wheelbase used by the percentages). Asserted in
+    validate_anti_geometry.
+    """
+    a, b = float(tau_f), float(tau_r)
+    span = float(y_f) - float(y_r)
+    tol = abs(float(tol))
+    if max(abs(a), abs(b)) <= tol:
+        return dict(y=float("nan"), z=float("nan"), station=float("nan"),
+                    state="coincident", finite=False, span=span)
+    if abs(b - a) < 1e-12:
+        return dict(y=float("nan"), z=float("nan"), station=float("nan"),
+                    state="parallel", finite=False, span=span)
+    y = (b * float(y_r) - a * float(y_f)) / (b - a)
+    z = a * (float(y_f) - y)
+    return dict(y=float(y), z=float(z), station=float((float(y_f) - y) / span),
+                state="ok", finite=True, span=span)
+
+
+def singular_anti_dive_pct(anti_lift_pct_r, bias_f=0.62):
+    """The front anti-dive at which the pitch centre runs to infinity.
+
+    The singular condition is tau_f == tau_r. Write both taus in terms of their
+    percentages through Gillespie 7.28 and 7.29 and the wheelbase and CG height
+    cancel out completely, leaving only the brake bias:
+
+        anti_dive_f = - bias / (1 - bias) * anti_lift_r
+
+    Nothing else enters. Not mass, not CG height, not wheelbase, not the hard
+    points. On this car the wishbone-only lines (rear anti-lift -1.9 %) go
+    singular at +3.1 % front anti-dive, and the real lines including the bump
+    steer term (rear -5.1 %) at +8.3 %. Both sit inside any range anybody would
+    design in, which is the whole argument for not designing to the pitch
+    centre -- while still being worth showing, because the distance to this
+    number is itself the measure of how much the quoted pitch centre is worth.
+    """
+    b = np.asarray(bias_f, float)
+    return -b / (1.0 - b) * np.asarray(anti_lift_pct_r, float)
+
+
 def pitch_station(front_mm, rear_mm):
     """Where along the wheelbase the sprung mass does NOT move vertically.
 
@@ -744,13 +850,15 @@ def pitch_station(front_mm, rear_mm):
 
         station = front_mm / (front_mm + rear_mm)
 
-    THIS IS NOT THE PITCH CENTRE. The pitch centre proper is where the two
-    side-view FORCE lines cross, and that construction is the pitch analogue of
-    a swing arm: it runs to infinity when the two taus are equal, which on this
-    car happens at about +3 % anti-dive -- inside the range anybody would
-    actually design in. A number that teleports through infinity in the middle
-    of its useful range cannot be designed to, and it carries nothing that
-    tau_f and tau_r (i.e. the anti percentages) do not already carry.
+    THIS IS NOT THE PITCH CENTRE. That is pitch_centre() above -- where the two
+    side-view FORCE lines cross -- and the two answer different questions. The
+    force-line construction is the pitch analogue of a swing arm, so it runs to
+    infinity when the two taus are equal: at +3.1 % front anti-dive for this
+    car's wishbone-only lines, +8.3 % for the real ones including bump steer,
+    both of them inside the range anybody would actually design in. A number
+    that teleports through infinity in the middle of its useful range is not
+    something to design against, which is why the suite and the geometry work
+    are written around THIS station instead.
 
     What this station carries instead is WHERE the rotation sits, which the
     pitch angle alone does not tell you. Half a degree about a point under the
